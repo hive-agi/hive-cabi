@@ -1,0 +1,50 @@
+(ns hive-cabi.dl-oracle
+  "Cross-host C ABI oracle and port laws; prints comparable canonical JSON rows."
+  (:require [clojure.data.json :as json]
+            [clojure.test :refer [deftest is run-tests]]
+            [hive-cabi.dl :as dl]
+            [hive-spi.native.ports :as ports]))
+
+(defn- fixture-path [library]
+  (str (System/getenv "HIVE_POLYGLOT_NATIVE") "/lib" library ".so"))
+
+(defn- spec [library path]
+  {:native/library library
+   :native/abi :hive-cabi/v1
+   :native/artifacts {:linux-x86_64 {:shared path}}})
+
+(defn- canonical [value]
+  (cond
+    (map? value) (into (sorted-map) (map (fn [[key item]] [key (canonical item)]) value))
+    (sequential? value) (mapv canonical value)
+    :else value))
+
+(defn- median-ms [f]
+  (let [times (vec (sort (for [_ (range 21)]
+                           (let [start (System/nanoTime)]
+                             (f)
+                             (/ (- (System/nanoTime) start) 1000000.0)))))]
+    (nth times 10)))
+
+(deftest live-ffi-oracle
+  (if-not (System/getenv "HIVE_POLYGLOT_NATIVE")
+    (println "SKIP dl-oracle: HIVE_POLYGLOT_NATIVE absent")
+    (doseq [[library op] [["vectorcraft" "ui.tool.list"]
+                          ["autopdf" "capabilities"]]]
+      (let [port (ports/open-port (dl/dl-loader) (spec library (fixture-path library)))]
+        (try
+          (is (= dl/host-transport (ports/host port)))
+          (doseq [[operation request] [["ops" {}] [op {}] ["__unknown_hive_cabi_op__" {}]]]
+            (let [answer (ports/call-op port operation request)]
+              (is (boolean? (:ok answer)) (pr-str answer))
+              (is (= (not= operation "__unknown_hive_cabi_op__") (:ok answer)))
+              (println "ORACLE" (json/write-str (canonical [library operation answer])))))
+          (println "MEDIAN" library (median-ms #(ports/call-op port "ops" {})))
+          (finally (ports/close! port)))
+        (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))))
+    (let [port (ports/open-port (dl/dl-loader) (spec "missing" "/no/such/libmissing.so"))]
+      (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))
+      (ports/close! port))))
+
+(defn -main [& _]
+  (run-tests 'hive-cabi.dl-oracle))
