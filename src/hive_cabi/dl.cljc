@@ -1,13 +1,14 @@
 (ns hive-cabi.dl
   "Shared C FFI loader for cljw and cljrs native hosts."
-  (:require [clojure.data.json :as json]
+  (:require #?(:lpy [hive-cabi.ffi.basilisp :as ffi]
+               :default [clojure.data.json :as json])
             [clojure.string :as str]
             [hive-spi.native.ports :as ports]
             [hive-spi.native.schema :as schema]
             [malli.core :as m]
             #?(:cljw [cljw.ffi :as ffi]
-               :rust [clojure.rust.ffi :as ffi]
-               :lpy [hive-cabi.ffi.basilisp :as ffi])))
+               :rust [clojure.rust.ffi :as ffi]))
+  #?(:lpy (:import os json)))
 
 (def host-transport #?(:cljw :cljw/wasi :rust :cljrs/dlopen :lpy :basilisp/ffi :default :native/unavailable))
 
@@ -18,16 +19,20 @@
 
 (defn- keywordize-json [value]
   (cond
-    (map? value) (into {} (map (fn [[key item]] [(keyword key) (keywordize-json item)]) value))
-    (sequential? value) (mapv keywordize-json value)
+    #?(:lpy (= (type value) (type (dict))) :default (map? value))
+    (into {} (map (fn [[key item]] [(keyword key) (keywordize-json item)]))
+          #?(:lpy (.items value) :default value))
+    #?(:lpy (= (type value) (type (python/list))) :default (sequential? value))
+    (mapv keywordize-json value)
     :else value))
 
 (defn- invoke-native [{:keys [call free]} op request]
-  (let [pointer (call op (json/write-str request))]
+  (let [pointer (call op #?(:lpy (json/dumps (dict (map (fn [[k v]] [(name k) v]) request)))
+                          :default (json/write-str request)))]
     (when (or (nil? pointer) (zero? pointer))
       (throw (ex-info "hive_call returned NULL" {:ffi/error :null-result})))
     (try
-      (keywordize-json (json/read-str (ffi/string pointer)))
+      (keywordize-json (#?(:lpy json/loads :default json/read-str) (ffi/string pointer)))
       (finally (free pointer)))))
 
 (defn dl-port
@@ -65,13 +70,12 @@
 (m/=> dl-port [:=> [:cat :string :string] :any])
 
 (defn- candidates [artifact]
-  (let [native (System/getenv "HIVE_CABI_NATIVE_PATH")
+  (let [native (#?(:lpy os/getenv :default System/getenv) "HIVE_CABI_NATIVE_PATH")
         roots (concat (str/split (or native "") #":")
-                      (str/split (or (System/getenv "CLASSPATH") "") #":"))]
+                      (str/split (or (#?(:lpy os/getenv :default System/getenv) "CLASSPATH") "") #":"))]
     (if (str/starts-with? artifact "/")
       [artifact]
-      (distinct (concat (for [root roots :when (seq root)]
-                          (str root "/" artifact))
+      (distinct (concat (keep (fn [root] (when (seq root) (str root "/" artifact))) roots)
                         [artifact])))))
 
 (defn dl-loader

@@ -1,0 +1,46 @@
+(ns hive-cabi.dl-oracle-basilisp-shared
+  "Diagnostic transport oracle through the shared dl.cljc; Malli 0.20.2 still requires the explicitly temporary shim."
+  (:require [hive-cabi.dl :as dl]
+            [hive-spi.native.ports :as ports])
+  (:import json os time))
+
+(defn- python-json [value]
+  (cond
+    (map? value) (dict (map (fn [[k v]] [(name k) (python-json v)])
+                            (sort-by (comp name key) value)))
+    (sequential? value) (python/list (map python-json value))
+    :else value))
+
+(defn- canonical [value]
+  (cond
+    (map? value) (into {} (map (fn [[k v]] [k (canonical v)]) value))
+    (sequential? value) (mapv canonical value)
+    :else value))
+
+(defn- median-ms [f]
+  (let [times (vec (sort (for [_ (range 21)]
+                           (let [start (time/monotonic_ns)]
+                             (f)
+                             (/ (- (time/monotonic_ns) start) 1000000.0)))))]
+    (nth times 10)))
+
+(defn -main [& _]
+  (doseq [[library op] [["vectorcraft" "ui.tool.list"]
+                        ["autopdf" "capabilities"]]]
+    (let [path (str (os/getenv "HIVE_POLYGLOT_NATIVE") "/lib" library ".so")
+          spec {:native/library library :native/abi :hive-cabi/v1
+                :native/artifacts {:linux-x86_64 {:shared path}}}
+          port (ports/open-port (dl/dl-loader) spec)]
+      (try
+        (when-not (= dl/host-transport (ports/host port))
+          (throw (ex-info "Native host unavailable" {:library library :host (ports/host port)})))
+        (doseq [operation ["ops" op "__unknown_hive_cabi_op__"]]
+          (let [answer (ports/call-op port operation {})]
+            (when-not (= (not= operation "__unknown_hive_cabi_op__") (:ok answer))
+              (throw (ex-info "Native envelope mismatch" {:operation operation :answer answer})))
+            (println "ORACLE" (json/dumps (python-json (canonical [library operation answer]))
+                                          ** :separators (python/list ["," ":"])))) )
+        (println "MEDIAN" library (median-ms #(ports/call-op port "ops" {})))
+        (finally (ports/close! port))))))
+
+(-main)
