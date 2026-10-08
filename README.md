@@ -38,19 +38,35 @@ Jar-contained binaries must be unpacked into one of those roots first.
 From the hive-cabi checkout, with `HIVE_POLYGLOT_NATIVE` pointing to the
 hive-polyglot `native/` directory containing `libvectorcraft.so` and
 `libautopdf.so`, use the host-specific commands below. cljw skips Maven deps:
-add source roots for hive-spi, hive-addon, Malli and data.json on its classpath.
-Use a cljw built with the C FFI (ClojureWasm staging, PR #31):
+add source roots for hive-spi and hive-addon plus extracted Malli, dynaload
+and data.json jars to its classpath. From this checkout, build a cljw with
+C FFI (ClojureWasm PR #31), not the older system cljw. Example source layout:
 
 ```sh
 export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
 export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
-export CLASSPATH="src:test:$HOME/PP/hive/hive-spi/src:$HOME/PP/hive/hive-addon/src:$HOME/PP/malli/src:$HOME/PP/data.json/src"
-cljw -M test/hive_cabi/dl_oracle.cljc
-# cljrs staging with the C FFI; -cp accepts colon-separated source roots.
-cljrs run -cp "$CLASSPATH" test/hive_cabi/dl_oracle.cljc
+mkdir -p /tmp/cabi-host-deps
+(cd /tmp/cabi-host-deps &&
+ jar xf "$HOME/.m2/repository/metosin/malli/0.20.2/malli-0.20.2.jar" &&
+ jar xf "$HOME/.m2/repository/borkdude/dynaload/0.3.5/dynaload-0.3.5.jar" &&
+ jar xf "$HOME/.m2/repository/org/clojure/data.json/2.5.1/data.json-2.5.1.jar")
+export HOST_SOURCES="src:test:$HOME/PP/hive/hive-spi/src:$HOME/PP/hive/hive-addon/src:/tmp/cabi-host-deps"
+/tmp/hive-cabi-cljw/bin/cljw -cp "$HOST_SOURCES" -m hive-cabi.dl-oracle
+# cljrs release binary from clojurust staging (once Malli loads on cljrs):
+/tmp/cabi-rust-target/release/cljrs run --src-path src --src-path test \
+  --src-path "$HOME/PP/hive/hive-spi/src" \
+  --src-path "$HOME/PP/hive/hive-addon/src" \
+  --src-path /tmp/cabi-host-deps test/hive_cabi/dl_oracle.cljc
 # Reference JVM run (JDK 22+, native access enabled by :test):
 clojure -J-Xmx2g -M:test -n hive-cabi.ffm-oracle-test
 ```
+
+**Current cljrs gap:** released Malli 0.20.2 fails while loading
+`malli.impl.regex` (`wrong type: expected seqable, got symbol`). The cljrs
+oracle was run using a temporary Malli shim supplied as the first `--src-path`
+for diagnosis only, not as a production substitute. Remove this workaround
+when the runtime can load Malli; the command above intentionally exposes the
+failure until it is fixed.
 
 Wrap each build/test invocation with the resource scope and timeout required
 by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and

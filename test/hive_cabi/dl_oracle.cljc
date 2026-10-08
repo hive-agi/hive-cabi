@@ -49,6 +49,16 @@
           (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))))
       (let [port (ports/open-port (dl/dl-loader) (spec "missing" "/no/such/libmissing.so"))]
         (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))
+        (ports/close! port))
+      (let [relative (spec "autopdf" "libautopdf.so")
+            port (ports/open-port (dl/dl-loader) relative)]
+        (is (= dl/host-transport (ports/host port)) "HIVE_CABI_NATIVE_PATH resolves relative artifacts")
+        (is (:ok (ports/call-op port "ops" {})))
+        (ports/close! port))
+      (let [port (ports/open-port (dl/dl-loader)
+                   (assoc (spec "autopdf" (fixture-path "autopdf"))
+                          :native/transports [:node/ffi]))]
+        (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))
         (ports/close! port)))))
 
 (deftest provider-registration-and-program

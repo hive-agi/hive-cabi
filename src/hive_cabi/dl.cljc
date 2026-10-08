@@ -11,15 +11,22 @@
 (def host-transport #?(:cljw :cljw/wasi :rust :cljrs/dlopen :default :native/unavailable))
 
 (defn- error-envelope [library error]
-  (assoc (ports/failure (str library ": " error) :native/failed)
-         :ffi/data (ex-data error)))
+  (let [data (ex-data error)]
+    (cond-> (ports/failure (str library ": " error) :native/failed)
+      data (assoc :ffi/data data))))
+
+(defn- keywordize-json [value]
+  (cond
+    (map? value) (into {} (map (fn [[key item]] [(keyword key) (keywordize-json item)]) value))
+    (sequential? value) (mapv keywordize-json value)
+    :else value))
 
 (defn- invoke-native [{:keys [call free]} op request]
   (let [pointer (call op (json/write-str request))]
     (when (or (nil? pointer) (zero? pointer))
       (throw (ex-info "hive_call returned NULL" {:ffi/error :null-result})))
     (try
-      (json/read-str (ffi/string pointer) :key-fn keyword)
+      (keywordize-json (json/read-str (ffi/string pointer)))
       (finally (free pointer)))))
 
 (defn dl-port
