@@ -6,9 +6,10 @@
             [hive-spi.native.schema :as schema]
             [malli.core :as m]
             #?(:cljw [cljw.ffi :as ffi]
-               :rust [clojure.rust.ffi :as ffi])))
+               :rust [clojure.rust.ffi :as ffi]
+               :lpy [hive-cabi.ffi.basilisp :as ffi])))
 
-(def host-transport #?(:cljw :cljw/wasi :rust :cljrs/dlopen :default :native/unavailable))
+(def host-transport #?(:cljw :cljw/wasi :rust :cljrs/dlopen :lpy :basilisp/ffi :default :native/unavailable))
 
 (defn- error-envelope [library error]
   (let [data (ex-data error)]
