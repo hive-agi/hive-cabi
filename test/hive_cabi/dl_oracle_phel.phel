@@ -1,0 +1,31 @@
+(ns hive-cabi.dl-oracle-phel
+  "Six-row Phel oracle, exercising the real Phel FFI loader rather than the PHP diagnostic."
+  (:require [hive-cabi.dl-phel :as dl]
+            [phel.json :as json]))
+
+(defn canonical [value]
+  (cond
+    (map? value) (into (sorted-map) (map (fn [key] [key (canonical (get value key))]) (keys value)))
+    (sequential? value) (vec (map canonical value))
+    :else value))
+
+(defn median-ms [f]
+  (let [times (vec (sort (map (fn [_]
+                                (let [start (php/hrtime true)]
+                                  (f)
+                                  (/ (- (php/hrtime true) start) 1000000.0)))
+                              (range 21))))]
+    (nth times 10)))
+
+(let [native (php/getenv "HIVE_POLYGLOT_NATIVE")]
+  (when-not native
+    (throw (ex-info "HIVE_POLYGLOT_NATIVE is required" {})))
+  (doseq [[library operation] [["vectorcraft" "ui.tool.list"]
+                               ["autopdf" "capabilities"]]]
+    (let [port (dl/open library (str native "/lib" library ".so"))]
+      (doseq [op ["ops" operation "__unknown_hive_cabi_op__"]]
+        (println "ORACLE" (json/encode (canonical [library op (dl/call-op port op {})]))))
+      (println "MEDIAN" library (median-ms #(dl/call-op port "ops" {})))
+      (dl/close! port)
+      (when-not (= :native/unavailable (:error/type (dl/call-op port "ops" {})))
+        (throw (ex-info "port must reject post-close calls" {}))))))

@@ -5,10 +5,10 @@
 
 (defn open [path]
   (try
-    {:ffi (php/:: FFI (cdef "char* hive_call(const char* op, const char* request_json); void hive_free(char*);" path))
+    {:ffi (php/:: \FFI (cdef "char* hive_call(const char* op, const char* request_json); void hive_free(char*);" path))
      :closed (atom false)}
     (catch Throwable e
-      (throw (ex-info (str "ffi: cannot open " path) {:ffi/error :open :path path :reason (str e)})))))
+      (throw (ex-info (str "ffi: cannot open " path " error=" (php/-> e (getMessage))) {:ffi/error :open :path path :reason (str e)})))))
 
 (defn function [lib name arg-types ret-type]
   (when-not (or (and (= name "hive_call") (= arg-types [:string :string]) (= ret-type :pointer))
@@ -24,7 +24,7 @@
       (php/-> (:ffi lib) (hive_free (first args))))))
 
 (defn string [ptr]
-  (when ptr (php/:: FFI (string ptr))))
+  (when ptr (php/:: \FFI (string ptr))))
 
 (defn close [lib]
   (reset! (:closed lib) true)

@@ -1,0 +1,35 @@
+(ns hive-cabi.dl-phel
+  "Phel-native loader mirror for the C ABI; the shared dl.cljc depends on JVM-only SPI and Malli."
+  (:require [hive-cabi.ffi.phel :as ffi]
+            [phel.json :as json]))
+
+(defn open [library path]
+  {:library library
+   :handle (ffi/open path)
+   :closed (atom false)})
+
+(defn call-op [port operation request]
+  (if @(:closed port)
+    {:ok false :error "port closed" :error/type :native/unavailable}
+    (try
+      (let [handle (:handle port)
+            call (ffi/function handle "hive_call" [:string :string] :pointer)
+            free (ffi/function handle "hive_free" [:pointer] :void)
+            pointer (call operation (if (empty? request) "{}" (json/encode request)))]
+        (when (php/:: \FFI (isNull pointer))
+          (throw (ex-info "hive_call returned NULL" {:ffi/error :null-result})))
+        (try
+          (let [answer (json/decode (ffi/string pointer))]
+            (if (and (map? answer) (boolean? (:ok answer)))
+              answer
+              {:ok false :error "malformed native envelope" :error/type :native/malformed}))
+          (finally (free pointer))))
+      (catch Throwable error
+        {:ok false :error (str (:library port) ": " (php/-> error (getMessage)))
+         :error/type :native/failed}))))
+
+(defn close! [port]
+  (when-not @(:closed port)
+    (reset! (:closed port) true)
+    (ffi/close (:handle port)))
+  nil)
