@@ -97,3 +97,40 @@ The PHP diagnostic's six ORACLE rows are byte-identical with the JVM FFM
 reference; 21-call medians on this host: vectorcraft 0.19615 ms, autopdf
 0.017745 ms. This proves PHP ext-ffi can call the libraries, not that the
 Phel loader or Malli works.
+
+Second pass (PHP 8.5.11, pinned Phel 0.39.0): the apparent global bootstrap
+failure was a suite source compatibility error, not a PHP version regression.
+Phel's namespace scanner scans the **current working directory** even for
+`eval`; `test/clojure/string_test/replace.cljc` puts a Clojure ns docstring
+before `(:require ...)`, but Phel `NsSymbol.php` expects every element after
+`(ns name ...)` to be a list. It throws `Import in 'ns must be Lists.` on that
+string. A clean Composer ^0.39 directory evaluates `(+ 1 2)` to 3; changing
+only the PHP interpreter to 8.4.26 leaves the suite failure unchanged. A
+*vendor-only, uncommitted diagnostic shim* skipping string ns imports unblocks
+suite evaluation; the suite still skips 142 compile-error files and aborts the
+full run before printing pass/fail/error counts (filtered test: Passed 0,
+Failed 0, Error 0, Total 0, 142 skipped). Do not count the filtered zero as a
+full-suite result.
+
+`dl.cljc` cannot load on Phel: `phel run src/hive_cabi/dl.cljc` reports
+`Cannot resolve symbol 'ports/failure'` (hive-spi's `defprotocol` in guarded
+`when` is not available to the Phel compiler); `malli.core` 0.20.2 itself
+fails at its first `(:refer-clojure ...)` ns clause with `Unexpected keyword
+refer-clojure encountered in 'ns`. The actual Phel native mirror is therefore
+`src/hive_cabi/dl_phel.phel`, built on the Phel source
+`src/hive_cabi/ffi/phel.cljc` (not the PHP diagnostic mirror). PHP class
+`FFI` must be written `\FFI` in Phel interop; Phel JSON encodes an empty
+map as `[]`, so the loader explicitly sends `{}` for empty requests.
+
+```sh
+cd "$HOME/PP/hive/hive-cabi-wt/phel"
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 60 "$HOME/PP/clojure-test-suite-wt/phel/vendor/bin/phel" run test/hive_cabi/dl_oracle_phel.phel | grep '^ORACLE ' > /tmp/cabi-phel.oracle
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 100 clojure -J-Xmx2g -M:test -n hive-cabi.ffm-oracle-test | grep '^ORACLE ' > /tmp/cabi-jvm.oracle
+diff -u /tmp/cabi-jvm.oracle /tmp/cabi-phel.oracle
+```
+
+Six Phel ORACLE lines match JVM FFM **byte for byte**; 21-call medians on
+this host: vectorcraft 1.624 ms, autopdf 0.651 ms. This proves native Phel
+FFI at the transport seam, not the full hive-spi IAddon protocol.
