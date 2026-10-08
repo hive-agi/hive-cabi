@@ -72,3 +72,28 @@ Wrap each build/test invocation with the resource scope and timeout required
 by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and
 `MEDIAN` milliseconds over 21 calls for each native host; compare the six
 `ORACLE` lines byte-for-byte with the JVM reference.
+
+### Phel / PHP FFI
+
+Phel v0.39.0 on PHP 8.5.11 currently fails before loading user code with
+`Import in 'ns must be Lists.` (also for `phel eval '(+ 1 2)'` and the
+clojure-test-suite `composer test`); `hive-cabi.dl-oracle` cannot run in Phel.
+The `:phel` reader arm selects `hive-cabi.ffi.phel` and `:phel/ffi`, but is
+**unverified** until the runtime bootstraps. Real Malli 0.20.2 was extracted
+under `/tmp/phel-deps`; no Malli form can be reached before this bootstrap error.
+The independent `dl_phel.php` PHP FFI diagnostic mirror exercises the *same*
+`hive_call` / `hive_free` library contract; it is not an IAddon validation.
+
+```sh
+cd "$HOME/PP/hive/hive-cabi-wt/phel"
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 90 php -d ffi.enable=true test/hive_cabi/dl_oracle_phel.php
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 180 env JAVA_TOOL_OPTIONS=-Xmx2g clojure -M:test -n hive-cabi.ffm-oracle-test
+# compare only the six ORACLE lines from each command, excluding MEDIAN timings
+```
+
+The PHP diagnostic's six ORACLE rows are byte-identical with the JVM FFM
+reference; 21-call medians on this host: vectorcraft 0.19615 ms, autopdf
+0.017745 ms. This proves PHP ext-ffi can call the libraries, not that the
+Phel loader or Malli works.
