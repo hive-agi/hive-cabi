@@ -72,3 +72,29 @@ Wrap each build/test invocation with the resource scope and timeout required
 by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and
 `MEDIAN` milliseconds over 21 calls for each native host; compare the six
 `ORACLE` lines byte-for-byte with the JVM reference.
+
+### ClojureCLR (raw ABI diagnostic)
+
+Install .NET SDK 9 and local tools Clojure.Main 1.12.2 and Clojure.Cljr
+0.1.0-alpha6 under `$HOME/.local/share/hive/dialects`. From hive-cabi:
+
+```sh
+export DOTNET_ROOT="$HOME/.local/share/hive/dialects/dotnet"
+export PATH="$HOME/.local/share/hive/dialects/clr:$DOTNET_ROOT:$PATH"
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+cd /tmp
+cljr -Sdeps "{:paths [\"$HOME/PP/hive/hive-cabi-wt/clojureclr/src\" \"$HOME/PP/hive/hive-cabi-wt/clojureclr/test\"]}" -M "$HOME/PP/hive/hive-cabi-wt/clojureclr/test/hive_cabi/clojureclr_ffi_oracle.cljc"
+# Shared oracle attempt with the extracted real jars in /tmp/clojureclr-deps:
+cljr -Sdeps "{:paths [\"/tmp/clojureclr-deps\" \"$HOME/PP/hive/hive-cabi-wt/clojureclr/src\" \"$HOME/PP/hive/hive-cabi-wt/clojureclr/test\" \"$HOME/PP/hive/hive-spi/src\" \"$HOME/PP/hive/hive-addon-wt/clojureclr/src\"]}" -M "$HOME/PP/hive/hive-cabi-wt/clojureclr/test/hive_cabi/dl_oracle.cljc"
+```
+
+Wrap tests in `systemd-run --user --scope -q --slice=hive-lanes.slice -p
+MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 120`. The first command
+executes NativeLibrary, generated non-generic delegates, UTF-8 marshaling and
+hive_free on both real shared libraries. Its six ORACLE-RAW rows are raw JSON,
+not comparable to canonical ORACLE rows; medians over 21 calls: vectorcraft
+0.154 ms, autopdf 0.017 ms. Real data.json 2.5.1 fails at import
+`java.io.PrintWriter` before Malli 0.20.2 loads; no shim was used. Thus the
+shared six-row byte diff is unverified. Relative artifacts also hit
+`System/getenv` in dl.cljc, unresolved on CLR; use absolute paths for this
+diagnostic.
