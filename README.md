@@ -98,3 +98,44 @@ not comparable to canonical ORACLE rows; medians over 21 calls: vectorcraft
 shared six-row byte diff is unverified. Relative artifacts also hit
 `System/getenv` in dl.cljc, unresolved on CLR; use absolute paths for this
 diagnostic.
+
+### ClojureCLR second-pass shared oracle (diagnostic, not production)
+
+The CLR-specific `clojure.data.json` port is
+[clr.data.json](https://github.com/clojure/clr.data.json), tested at `f83b6a2`.
+Clone it into `/tmp/clojureclr-deps-src`; put `src/main/clojure` before the
+extracted JVM jar on `CLOJURE_LOAD_PATH`. Its `write-str` works on CLR; the
+shared `hive-cabi.dl` JSON calls remain unchanged.
+
+Real Malli 0.20.2 was attempted first: `(require 'malli.core)` fails in
+`malli/impl/regex.cljc:464:2`, `Unable to resolve typename: ArrayDeque`.
+For diagnosis **only**, `/tmp/clojureclr-diagnostic-shim` must be the FIRST
+source path and contain a clearly named `malli.core` shim (`validate` returns
+true, `explain` returns nil, `=>` no-op). It also needs temporary host overlays:
+`hive-spi.native.ports` (`ports.cljc:47:5` fails compiling `reify*` with
+NullReferenceException), `hive-spi.slot` (`slot.cljc:54:10` catch reader
+conditional omits `:cljr`, resolves classname `_`), and `System` (`getenv`
+translates to `System.Environment/GetEnvironmentVariable`; `nanoTime` to
+`DateTime` ticks * 100 after subtracting an epoch to avoid overflow).
+These overlays are local diagnostics, **not** installed or production code.
+
+From this checkout, after creating the explicitly diagnostic overlays:
+
+```sh
+export DOTNET_ROOT="$HOME/.local/share/hive/dialects/dotnet"
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+export CLOJURE_LOAD_PATH="/tmp/clojureclr-diagnostic-shim:/tmp/clojureclr-deps-src/src/main/clojure:$PWD/src:$PWD/test:$HOME/PP/hive/hive-spi/src:$HOME/PP/hive/hive-addon-wt/clojureclr/src"
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 100 "$HOME/.local/share/hive/dialects/clr/Clojure.Main" -e '(require (quote System)) (load-file "test/hive_cabi/dl_oracle.cljc") (hive-cabi.dl-oracle/-main)' > /tmp/clr-dl-oracle.log 2>&1
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 95 clojure -J-Xmx2g -M:test -n hive-cabi.ffm-oracle-test > /tmp/jvm-ffm-oracle.log 2>&1
+grep '^ORACLE ' /tmp/clr-dl-oracle.log > /tmp/clr-oracle.lines
+grep '^ORACLE ' /tmp/jvm-ffm-oracle.log > /tmp/jvm-oracle.lines
+cmp /tmp/clr-oracle.lines /tmp/jvm-oracle.lines
+```
+
+The **shared** `dl_oracle.cljc` emitted six ORACLE lines byte-identical to
+JVM FFM (`cmp` exit 0), with 2 tests, 29 assertions, 0 failures/errors on
+CLR under these overlays; relative `libautopdf.so` resolves through
+`HIVE_CABI_NATIVE_PATH`. Medians over 21 calls: vectorcraft 1.1083 ms,
+autopdf 0.2333 ms (diagnostic `DateTime` tick clock, 100 ns precision).
+This does NOT certify real Malli validation or unmodified hive-spi on CLR.
