@@ -72,3 +72,17 @@ Wrap each build/test invocation with the resource scope and timeout required
 by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and
 `MEDIAN` milliseconds over 21 calls for each native host; compare the six
 `ORACLE` lines byte-for-byte with the JVM reference.
+
+### Basilisp (Python ctypes)
+
+Install user-level: `python3 -m venv ~/.local/share/hive/dialects/basilisp && ~/.local/share/hive/dialects/basilisp/bin/pip install basilisp pytest pytest-xdist`. From the hive-cabi checkout, extract Malli 0.20.2 and data.json jars under `/tmp/basilisp-deps` (as above), then try real sources:
+
+```sh
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+BASILISP="$HOME/.local/share/hive/dialects/basilisp/bin/basilisp"
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 90 \
+  "$BASILISP" run -p /tmp/basilisp-deps -p "$HOME/PP/hive/hive-spi/src" -p src -p test test/hive_cabi/dl_oracle_basilisp.lpy
+```
+
+Malli 0.20.2 fails at `malli/impl/regex.cljc:74 (inc pos)` during inlining; with `--inline-functions=false` it fails at `malli/impl/regex.cljc:197` macroexpansion. JVM `clojure.data.json` imports `java.io` and Basilisp cannot load it. Shared `dl.cljc` uses `System/getenv` unavailable on Basilisp; `dl_basilisp.lpy` mirrors it using Python `os/getenv`. Shared `dl_oracle.cljc` imports `clojure.test/run-tests`, absent in Basilisp 0.5.1; `dl_oracle_basilisp.lpy` is its six-row mirror. For a transport-only diagnostic replace `/tmp/basilisp-deps` as the first source path with `/tmp/basilisp-diagnostic-shim` containing temporary Malli (no-op contracts) and JSON (Python json). This is **not production validation**. Its six rows equal JVM FFM after JSON key-order/whitespace normalization, but are **not raw byte-identical**. Median of 21 calls: vectorcraft 20.247 ms, autopdf 7.137 ms (single run). Never use the shim to claim Malli contract correctness.
