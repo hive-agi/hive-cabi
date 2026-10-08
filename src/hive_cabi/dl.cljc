@@ -56,7 +56,8 @@
                   (ports/failure (str library ": malformed native envelope") :native/malformed)))
               (catch Exception error (error-envelope library error)))))
         (close! [_]
-          (when (compare-and-set! (:closed state) false true)
+          (when #?(:cljr (when-not @(:closed state) (reset! (:closed state) true))
+                   :default (compare-and-set! (:closed state) false true))
             (ffi/close handle))
           nil)))
     (catch Exception error
@@ -65,9 +66,11 @@
 (m/=> dl-port [:=> [:cat :string :string] :any])
 
 (defn- candidates [artifact]
-  (let [native (System/getenv "HIVE_CABI_NATIVE_PATH")
+  (let [native #?(:cljr (System.Environment/GetEnvironmentVariable "HIVE_CABI_NATIVE_PATH")
+                  :default (System/getenv "HIVE_CABI_NATIVE_PATH"))
         roots (concat (str/split (or native "") #":")
-                      (str/split (or (System/getenv "CLASSPATH") "") #":"))]
+                      (str/split (or #?(:cljr (System.Environment/GetEnvironmentVariable "CLASSPATH")
+                                          :default (System/getenv "CLASSPATH")) "") #":"))]
     (if (str/starts-with? artifact "/")
       [artifact]
       (distinct (concat (for [root roots :when (seq root)]
