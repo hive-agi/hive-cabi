@@ -44,6 +44,8 @@
                 (is (boolean? (:ok answer)) (pr-str answer))
                 (is (= (not= operation "__unknown_hive_cabi_op__") (:ok answer)))
                 (println "ORACLE" (json/write-str (canonical [library operation answer])))))
+            (let [error (ports/call-op port "ops" {:unsupported (fn [] nil)})]
+              (is (= :native/failed (:error/type error))))
             (println "MEDIAN" library (median-ms #(ports/call-op port "ops" {})))
             (finally (ports/close! port)))
           (is (= :native/unavailable (:error/type (ports/call-op port "ops" {}))))))
