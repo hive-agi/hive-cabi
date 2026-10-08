@@ -27,7 +27,7 @@
                       {:ffi/error :open :path path :reason (.Message error)} error)))))
 
 (defn close [lib]
-  (when (compare-and-set! (:closed lib) false true)
+  (when (when-not @(:closed lib) (reset! (:closed lib) true))
     (NativeLibrary/Free (:handle lib)))
   nil)
 
