@@ -68,6 +68,8 @@ for diagnosis only, not as a production substitute. Remove this workaround
 when the runtime can load Malli; the command above intentionally exposes the
 failure until it is fixed.
 
+Basilisp 0.5.1 upstream issue repro A (title: "Excluded + breaks inc compiler inlining"): `basilisp run -c '(ns repro (:refer-clojure :exclude [+])) (println (inc 1))'` -> `CompilerException: error occurred during inlining` at `(inc 1)` (the Malli regex namespace excludes `+`). With `--inline-functions=false`, repro B (title: "Missing array-map in Basilisp core blocks Malli 0.20.2"): `basilisp run --inline-functions=false -c '(println (array-map :a 1))'` -> `unable to resolve symbol 'array-map'`; Malli regex.cljc:197 uses `(apply array-map (mapcat identity unparsers))`. Both reproduced without modifying Malli.
+
 Wrap each build/test invocation with the resource scope and timeout required
 by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and
 `MEDIAN` milliseconds over 21 calls for each native host; compare the six
