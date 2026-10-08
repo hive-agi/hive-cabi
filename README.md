@@ -139,3 +139,73 @@ CLR under these overlays; relative `libautopdf.so` resolves through
 `HIVE_CABI_NATIVE_PATH`. Medians over 21 calls: vectorcraft 1.1083 ms,
 autopdf 0.2333 ms (diagnostic `DateTime` tick clock, 100 ns precision).
 This does NOT certify real Malli validation or unmodified hive-spi on CLR.
+
+### ClojureCLR third pass: staging sources (2026-10-07)
+
+The shared `dl_oracle.cljc` now uses `:cljr` branches for the fixture environment
+variable (`System.Environment/GetEnvironmentVariable`) and monotonic clock
+(`System.Diagnostics.Stopwatch/GetTimestamp`, scaled by `Frequency`). JVM paths
+remain `System/getenv` and `System/nanoTime`; no `System` overlay remains.
+`clr.data.json` from `/tmp/clojureclr-deps-src/src/main/clojure` is real JSON
+source, not a shim. The hive-dsl staging catch fixes allow the portable oracle
+to run without load-time overrides.
+
+Real Malli 0.20.2 minimal repro on CLR:
+
+```clojure
+;; CLOJURE_LOAD_PATH=/tmp/clojureclr-deps Clojure.Main -e "(require 'malli.core)"
+;; Syntax error (ArgumentException) compiling fn* at (malli/impl/regex.cljc:464:2).
+;; Unable to resolve typename: ArrayDeque
+(defn- empty-stack? [^ArrayDeque stack]
+  #?(:clj (.isEmpty stack), :cljs (zero? (alength stack))))
+```
+
+Malli's `malli.impl.regex` imports `ArrayDeque` only for `:clj`/`:bb`; neither
+`make-stack` nor `empty-stack?`, the cache array and hash path, nor the driver
+fields have CLR implementations. Suggested upstream fix: add **coherent** `:cljr`
+branches using `System.Collections.Generic.Stack`1` or an equivalent (Push,
+Pop, Count), `object-array` and CLR-compatible mutable field hints/cache hashing;
+run Malli's regex and schema tests before removing the diagnostic shim. Removing
+only the `ArrayDeque` hint does not resolve the subsequent host branches.
+
+Malli-only shim against unmodified hive-spi staging PR #7 (`3ceac74`) still
+fails `Syntax error (NullReferenceException) compiling reify* at
+(hive_spi/native/ports.cljc:47:5)`. Minimal CLR repro:
+
+```clojure
+(defonce flag (atom false))
+(when (compare-and-set! flag false true) (defprotocol P (a [x y z])))
+(defn foo [] (reify P (a [_ _op _request] nil)))
+```
+
+The CLR compiler cannot resolve a protocol dynamically declared under this
+CAS guard when compiling `reify`; replacing the guard with `(when true ...)`
+compiles. The PR #7 argument rename alone cannot fix it. Suggested upstream
+SPI fix: reader-conditionally define CLR protocols unconditionally while
+preserving the JVM protocol-reload guard, and test reloading. Staging
+`hive-spi.slot` loads cleanly and no longer needs an overlay.
+
+**Remaining diagnostic overlays: exactly two**, `malli.core` and
+`hive-spi.native.ports` (unconditionally declared protocols), on the FIRST
+source path. There is no `System` or `hive-spi.slot` overlay. These are
+not production code; the Malli shim never validates schema.
+
+With these two diagnostic shims in `/tmp/clojureclr-third-overlay`:
+
+```sh
+export DOTNET_ROOT="$HOME/.local/share/hive/dialects/dotnet"
+export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+export CLOJURE_LOAD_PATH="/tmp/clojureclr-third-overlay:/tmp/clojureclr-deps-src/src/main/clojure:/tmp/clojureclr-deps:$PWD/src:$PWD/test:$HOME/PP/hive/hive-spi-wt/staging-ro/src:$HOME/PP/hive/hive-addon-wt/clojureclr/src"
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 85 "$HOME/.local/share/hive/dialects/clr/Clojure.Main" -e '(load-file "test/hive_cabi/dl_oracle.cljc") (hive-cabi.dl-oracle/-main)' > /tmp/clr-dl-third-port-overlay.log 2>&1
+systemd-run --user --scope -q --slice=hive-lanes.slice -p MemoryMax=6G -p CPUQuota=400% nice -n 15 timeout 95 clojure -J-Xmx2g -M:test -n hive-cabi.ffm-oracle-test > /tmp/jvm-ffm-third.log 2>&1
+grep '^ORACLE ' /tmp/clr-dl-third-port-overlay.log > /tmp/clr-third-port-oracle.lines
+grep '^ORACLE ' /tmp/jvm-ffm-third.log > /tmp/jvm-third-oracle.lines
+cmp /tmp/clr-third-port-oracle.lines /tmp/jvm-third-oracle.lines
+```
+
+Result: six of six ORACLE lines byte-identical (`cmp` exit 0); CLR 2 tests,
+29 assertions, zero failures/errors. CLR median over 21 calls: vectorcraft
+1.510574 ms, autopdf 0.40087 ms using the Stopwatch clock. The Malli-only
+run reaches no oracle rows because staging SPI fails `reify*`; it is not a
+clean staging-source pass.

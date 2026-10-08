@@ -10,7 +10,9 @@
             [hive-spi.native.registry :as registry]))
 
 (defn- fixture-path [library]
-  (str (System/getenv "HIVE_POLYGLOT_NATIVE") "/lib" library ".so"))
+  (str #?(:cljr (System.Environment/GetEnvironmentVariable "HIVE_POLYGLOT_NATIVE")
+          :default (System/getenv "HIVE_POLYGLOT_NATIVE"))
+       "/lib" library ".so"))
 
 (defn- spec [library path]
   {:native/library library
@@ -23,15 +25,21 @@
     (sequential? value) (mapv canonical value)
     :else value))
 
+(defn- monotonic-nanos []
+  #?(:cljr (long (* (/ 1000000000.0 System.Diagnostics.Stopwatch/Frequency)
+                  (System.Diagnostics.Stopwatch/GetTimestamp)))
+     :default (System/nanoTime)))
+
 (defn- median-ms [f]
   (let [times (vec (sort (for [_ (range 21)]
-                           (let [start (System/nanoTime)]
+                           (let [start (monotonic-nanos)]
                              (f)
-                             (/ (- (System/nanoTime) start) 1000000.0)))))]
+                             (/ (- (monotonic-nanos) start) 1000000.0)))))]
     (nth times 10)))
 
 (deftest live-ffi-oracle
-  (if-not (System/getenv "HIVE_POLYGLOT_NATIVE")
+  (if-not #?(:cljr (System.Environment/GetEnvironmentVariable "HIVE_POLYGLOT_NATIVE")
+             :default (System/getenv "HIVE_POLYGLOT_NATIVE"))
     (println "SKIP dl-oracle: HIVE_POLYGLOT_NATIVE absent")
     (do
       (doseq [[library op] [["vectorcraft" "ui.tool.list"]
