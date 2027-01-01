@@ -22,53 +22,33 @@ A program addon depends on hive-spi only, declares `:addon/requires-capabilities
 
 The JVM needs `--enable-native-access=ALL-UNNAMED` (JDK 22+).
 
-MIT licensed.
-
 ## Hosts
 
-JVM uses `hive-cabi.init/create-addon` (Panama FFM). Native cljw and cljrs use
-`hive-cabi.dl-init/create-addon`: both register the same `:native/loader` slot
-that `hive-cabi.program/addon-ctor` reads. The C FFI binds `hive_call` and
-`hive_free` once per opened library, copies and frees every response, and
-returns errors as envelopes. Linux x86_64 shared artifacts may be absolute or
-relative to colon-separated `HIVE_CABI_NATIVE_PATH` roots, then `CLASSPATH`
-roots (unpacked source/resource dirs), then the process working directory.
-Jar-contained binaries must be unpacked into one of those roots first.
+Besides the JVM and Node, `hive-cabi.dl-init/create-addon` registers the same `:native/loader` slot through the C FFI of two native Clojure hosts:
 
-From the hive-cabi checkout, with `HIVE_POLYGLOT_NATIVE` pointing to the
-hive-polyglot `native/` directory containing `libvectorcraft.so` and
-`libautopdf.so`, use the host-specific commands below. cljw skips Maven deps:
-add source roots for hive-spi and hive-addon plus extracted Malli, dynaload
-and data.json jars to its classpath. From this checkout, build a cljw with
-C FFI (ClojureWasm PR #31), not the older system cljw. Example source layout:
+- **cljw: proven**, on ClojureWasm 1.15.9 with hive-spi 1.4.15. Later hive-spi releases, including the one in this repository's `deps.edn`, do not load on cljw yet.
+- **cljrs: pending**, because released Malli does not load there yet.
 
-```sh
-export HIVE_POLYGLOT_NATIVE="$HOME/PP/hive/hive-polyglot/native"
-export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
-mkdir -p /tmp/cabi-host-deps
-(cd /tmp/cabi-host-deps &&
- jar xf "$HOME/.m2/repository/metosin/malli/0.20.2/malli-0.20.2.jar" &&
- jar xf "$HOME/.m2/repository/borkdude/dynaload/0.3.5/dynaload-0.3.5.jar" &&
- jar xf "$HOME/.m2/repository/org/clojure/data.json/2.5.1/data.json-2.5.1.jar")
-export HOST_SOURCES="src:test:$HOME/PP/hive/hive-spi/src:$HOME/PP/hive/hive-addon/src:/tmp/cabi-host-deps"
-/tmp/hive-cabi-cljw/bin/cljw -cp "$HOST_SOURCES" -m hive-cabi.dl-oracle
-# cljrs release binary from clojurust staging (once Malli loads on cljrs):
-/tmp/cabi-rust-target/release/cljrs run --src-path src --src-path test \
-  --src-path "$HOME/PP/hive/hive-spi/src" \
-  --src-path "$HOME/PP/hive/hive-addon/src" \
-  --src-path /tmp/cabi-host-deps test/hive_cabi/dl_oracle.cljc
-# Reference JVM run (JDK 22+, native access enabled by :test):
-clojure -J-Xmx2g -M:test -n hive-cabi.ffm-oracle-test
+It opens Linux x86_64 shared libraries only. A relative artifact path is looked up in the colon-separated `HIVE_CABI_NATIVE_PATH`, then in `CLASSPATH`, then in the working directory. It does not read inside jars: unpack the library first.
+
+To repeat the cljw check, put this `deps.edn` in an empty directory:
+
+```clojure
+{:paths ["/path/to/hive-cabi/src" "/path/to/hive-cabi/test"]
+ :deps {org.clojure/data.json {:mvn/version "2.5.2"}
+        metosin/malli {:mvn/version "0.20.3"}
+        io.github.hive-agi/hive-addon {:mvn/version "1.1.19"}
+        io.github.hive-agi/hive-spi {:mvn/version "1.4.15"}}}
 ```
 
-**Current cljrs gap:** released Malli 0.20.2 fails while loading
-`malli.impl.regex` (`wrong type: expected seqable, got symbol`). The cljrs
-oracle was run using a temporary Malli shim supplied as the first `--src-path`
-for diagnosis only, not as a production substitute. Remove this workaround
-when the runtime can load Malli; the command above intentionally exposes the
-failure until it is fixed.
+and run there, with a directory that holds `libvectorcraft.so` and `libautopdf.so`:
 
-Wrap each build/test invocation with the resource scope and timeout required
-by the contributor policy. The oracle prints `ORACLE` canonical JSON rows and
-`MEDIAN` milliseconds over 21 calls for each native host; compare the six
-`ORACLE` lines byte-for-byte with the JVM reference.
+```sh
+export HIVE_POLYGLOT_NATIVE=/path/to/native
+export HIVE_CABI_NATIVE_PATH="$HIVE_POLYGLOT_NATIVE"
+cljw -M -m hive-cabi.dl-oracle
+```
+
+With the same `HIVE_POLYGLOT_NATIVE`, `clojure -M:test -n hive-cabi.ffm-oracle-test` in this repository prints the JVM reference: the `ORACLE` lines must be identical. Without the libraries that test is skipped with a message.
+
+MIT licensed.
