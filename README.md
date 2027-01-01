@@ -1,5 +1,14 @@
 # hive-cabi
 
+<!-- hive-badges -->
+
+[![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-cabi.svg)](https://clojars.org/io.github.hive-agi/hive-cabi)
+[![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-cabi)](https://cljdoc.org/d/io.github.hive-agi/hive-cabi/CURRENT)
+[![release](https://github.com/hive-agi/hive-cabi/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-cabi/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+
+<!-- /hive-badges -->
+
 Loads native programs that speak the hive C ABI (`hive-cabi/v1`) into hive IAddons, in-process, on the JVM (Panama FFM) and on Node (koffi).
 
 A native library exports two symbols:
