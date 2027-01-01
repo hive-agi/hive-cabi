@@ -6,7 +6,8 @@
             [hive-spi.native.schema :as schema]
             [malli.core :as m]
             #?(:cljw [cljw.ffi :as ffi]
-               :rust [clojure.rust.ffi :as ffi])))
+               :rust [clojure.rust.ffi :as ffi]
+               :default [hive-cabi.no-ffi :as ffi])))
 
 (def host-transport #?(:cljw :cljw/wasi :rust :cljrs/dlopen :default :native/unavailable))
 
